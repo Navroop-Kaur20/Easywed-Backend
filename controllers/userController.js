@@ -3,6 +3,8 @@ import BlockedUsers from "../models/BlockedUsers.js"
 import { generateToken } from "../middleware/auth.js"
 import bcrypt from "bcrypt"
 import { uploadBrandIcon } from "../utils/cloudinary.js"
+import OTP from "../models/OTP.js"
+import { sendOTP } from "../utils/twilio.js"
 
 export const signIn = async (req, res) => {
   const { phone, password } = req.body
@@ -186,6 +188,14 @@ export const verifyVendorOtp = async (req, res) => {
     })
   }
   if (vendorRequest.terms_accepted !== true) return res.status(400).json({ message: "Terms must be accepted" })
+
+  const indianPhoneRegex = /^\+91[6-9][0-9]{9}$/
+  if (vendorRequest.whatsapp_number && !indianPhoneRegex.test(vendorRequest.whatsapp_number)) {
+    return res.status(400).json({ message: "Valid Indian number required for whatsapp_number" })
+  }
+  if (vendorRequest.phone_whatsapp && !indianPhoneRegex.test(vendorRequest.phone_whatsapp)) {
+    return res.status(400).json({ message: "Valid Indian number required for phone_whatsapp" })
+  }
 
   try {
     const otpRecord = await OTP.findOne({ phone, otpCode: otp, role: "vendor" })
