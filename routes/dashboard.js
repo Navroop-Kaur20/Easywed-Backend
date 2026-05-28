@@ -2,6 +2,7 @@ import express from "express";
 import {
   getAdminDashboardStats,
   getAdminServices,
+  getPendingAdminServices,
   getAdminCards,
   getAdminBookings,
   getAdminReviews,
@@ -37,6 +38,7 @@ const router = express.Router();
 // Admin Dashboard Routes
 router.get("/admin/stats", verifyToken, adminCheck, getAdminDashboardStats);
 router.get("/admin/services", verifyToken, adminCheck, getAdminServices);
+router.get("/admin/services/pending", verifyToken, adminCheck, getPendingAdminServices);
 router.get("/admin/cards", verifyToken, adminCheck, getAdminCards);
 router.get("/admin/bookings", verifyToken, adminCheck, getAdminBookings);
 router.get("/admin/reviews", verifyToken, adminCheck, getAdminReviews);
@@ -50,6 +52,7 @@ router.get("/admin/vendor-requests/:vendorId", verifyToken, adminCheck, getVendo
 
 // Admin Actions
 router.patch("/admin/services/:serviceId/approve", verifyToken, adminCheck, approveService);
+router.patch("/admin/services/:serviceId/reject", verifyToken, adminCheck, rejectService);
 router.delete("/admin/services/:serviceId/reject", verifyToken, adminCheck, rejectService);
 router.patch("/admin/cards/:cardId/approve", verifyToken, adminCheck, approveCard);
 router.delete("/admin/cards/:cardId/reject", verifyToken, adminCheck, rejectCard);

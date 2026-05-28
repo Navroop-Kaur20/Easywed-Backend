@@ -1,6 +1,16 @@
 export const normalizeServiceRequest = (req, res, next) => {
   try {
     req.normalizedBody = {}
+    const toArray = (value) => {
+      if (!value) return []
+      return Array.isArray(value) ? value.filter(Boolean) : [value].filter(Boolean)
+    }
+    const optionalDate = (value) => value || undefined
+    const optionalNumber = (value, fallback = 0) => {
+      if (value === undefined || value === null || value === "") return fallback
+      const numberValue = Number(value)
+      return Number.isNaN(numberValue) ? fallback : numberValue
+    }
 
     if (req.headers["content-type"]?.includes("multipart/form-data")) {
       req.normalizedBody.category = req.body.category
@@ -11,14 +21,12 @@ export const normalizeServiceRequest = (req, res, next) => {
       req.normalizedBody.description = req.body.description
       req.normalizedBody.additional_info = req.body.additional_info
       req.normalizedBody.price_range = req.body.price_range
-      req.normalizedBody.discount = req.body.discount || ""
-      req.normalizedBody.discount_expiry = req.body.discount_expiry || ""
+      req.normalizedBody.discount = optionalNumber(req.body.discount, 0)
+      req.normalizedBody.discount_expiry = optionalDate(req.body.discount_expiry)
 
       req.normalizedBody.availability = {
         working_hours: req.body["availability[working_hours]"],
-        working_days: Array.isArray(req.body["availability[working_days][]"])
-          ? req.body["availability[working_days][]"]
-          : [req.body["availability[working_days][]"]],
+        working_days: toArray(req.body["availability[working_days][]"]),
       }
 
       const details = {}
@@ -74,10 +82,23 @@ export const normalizeServiceRequest = (req, res, next) => {
 
       if (req.files?.photos) {
         req.normalizedBody.photos = Array.isArray(req.files.photos) ? req.files.photos : [req.files.photos]
+      } else {
+        req.normalizedBody.photos = []
       }
     } else {
       req.normalizedBody = req.body
     }
+
+    console.log("[Service Normalize] body keys:", Object.keys(req.body || {}))
+    console.log("[Service Normalize] file keys:", Object.keys(req.files || {}))
+    console.log("[Service Normalize] normalized:", {
+      ...req.normalizedBody,
+      photos: req.normalizedBody.photos?.map((photo) => ({
+        name: photo.name,
+        mimetype: photo.mimetype,
+        size: photo.size,
+      })),
+    })
 
     next()
   } catch (error) {

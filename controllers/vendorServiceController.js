@@ -4,12 +4,25 @@ import Booking from "../models/Booking.js";
 import { uploadServiceImages } from "../utils/cloudinary.js";
 import mongoose from "mongoose";
 
+const validateServicePayload = (serviceData) => {
+  const missing = [];
+  if (!serviceData.category) missing.push("category");
+  if (!serviceData.name) missing.push("name");
+  if (!serviceData.city) missing.push("city");
+  if (!serviceData.description) missing.push("description");
+  if (!serviceData.price_range) missing.push("price_range");
+  if (!serviceData.availability?.working_hours) missing.push("availability.working_hours");
+  if (!serviceData.availability?.working_days?.length) missing.push("availability.working_days");
+  if (!serviceData.pricing_packages?.length) missing.push("pricing_packages");
+  return missing;
+};
+
 export const getVendorDashboardStats = async (req, res) => {
   try {
     const vendorId = req.user.id;
 
     const totalServices = await Service.countDocuments({ vendor_id: vendorId });
-    const publishedServices = await Service.countDocuments({ vendor_id: vendorId, status: "published" });
+    const approvedServices = await Service.countDocuments({ vendor_id: vendorId, status: "approved" });
     const pendingServices = await Service.countDocuments({ vendor_id: vendorId, status: "pending" });
     const rejectedServices = await Service.countDocuments({ vendor_id: vendorId, status: "rejected" });
 
@@ -32,7 +45,8 @@ export const getVendorDashboardStats = async (req, res) => {
     res.status(200).json({
       services: {
         total: totalServices,
-        published: publishedServices,
+        approved: approvedServices,
+        published: approvedServices,
         pending: pendingServices,
         rejected: rejectedServices,
       },
@@ -110,8 +124,23 @@ export const createService = async (req, res) => {
     const vendorId = req.user.id;
     const serviceData = req.normalizedBody;
 
-    if (!serviceData.category || !serviceData.name || !serviceData.city || !serviceData.description || !serviceData.price_range) {
-      return res.status(400).json({ message: "Missing required fields" });
+    console.log("REQ BODY:", req.body);
+    console.log("REQ FILES:", req.files);
+    console.log("REQ USER:", req.user);
+    console.log("[Service Create] vendor:", vendorId);
+    console.log("[Service Create] raw body:", req.body);
+    console.log("[Service Create] files:", Object.keys(req.files || {}));
+    console.log("[Service Create] normalized payload:", {
+      ...serviceData,
+      photos: serviceData.photos?.map((photo) => ({ name: photo.name, size: photo.size, mimetype: photo.mimetype })),
+    });
+
+    const missing = validateServicePayload(serviceData);
+    if (missing.length > 0) {
+      return res.status(400).json({
+        message: `Missing required service fields: ${missing.join(", ")}`,
+        missing,
+      });
     }
 
     let photoUrls = [];
@@ -120,7 +149,7 @@ export const createService = async (req, res) => {
         return res.status(400).json({ message: "Please upload 1 to 5 photos" });
       }
 
-      photoUrls = await uploadServiceImages(serviceData.photos);
+      photoUrls = await uploadServiceImages(serviceData.photos, `${req.protocol}://${req.get("host")}`);
     } else {
       return res.status(400).json({ message: "At least one photo is required" });
     }
@@ -133,10 +162,18 @@ export const createService = async (req, res) => {
     });
 
     await newService.save();
-    res.status(201).json({ message: "Service created successfully", service: newService });
+    console.log("[Service Create] saved service:", newService._id);
+    res.status(201).json({
+      success: true,
+      message: "Service created successfully",
+      service: newService,
+    });
   } catch (error) {
     console.error("Error creating service:", error);
-    res.status(500).json({ message: "Server error", error: error.message });
+    if (error.name === "ValidationError") {
+      return res.status(400).json({ message: error.message, errors: error.errors });
+    }
+    res.status(500).json({ message: "Failed to create service", error: error.message });
   }
 };
 
@@ -156,15 +193,13 @@ export const updateService = async (req, res) => {
         return res.status(400).json({ message: "Please upload 1 to 5 photos" });
       }
 
-      const photoUrls = await uploadServiceImages(updateData.photos);
+      const photoUrls = await uploadServiceImages(updateData.photos, `${req.protocol}://${req.get("host")}`);
       updateData.photos = photoUrls;
     } else {
       delete updateData.photos;
     }
 
-    if (service.status === "published") {
-      updateData.status = "pending";
-    }
+    updateData.status = "pending";
 
     const updatedService = await Service.findByIdAndUpdate(serviceId, updateData, { new: true, runValidators: true });
 

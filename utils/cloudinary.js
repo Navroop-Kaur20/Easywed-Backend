@@ -1,5 +1,12 @@
 import { v2 as cloudinary } from "cloudinary"
 import { CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET } from "../config/env.js"
+import fs from "fs/promises"
+import path from "path"
+import { fileURLToPath } from "url"
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const uploadsDir = path.join(__dirname, "../uploads")
 
 cloudinary.config({
   cloud_name: CLOUDINARY_CLOUD_NAME,
@@ -37,7 +44,22 @@ export const uploadBrandIcon = async (imageData) => {
   }
 }
 
-export const uploadServiceImages = async (images) => {
+const saveServiceImagesLocally = async (images, baseUrl = "") => {
+  await fs.mkdir(uploadsDir, { recursive: true })
+  const urls = []
+
+  for (const image of images) {
+    const extension = path.extname(image.name || "").toLowerCase() || ".png"
+    const safeName = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`
+    const filePath = path.join(uploadsDir, safeName)
+    await fs.writeFile(filePath, image.data)
+    urls.push(`${baseUrl}/uploads/${safeName}`)
+  }
+
+  return urls
+}
+
+export const uploadServiceImages = async (images, baseUrl = "") => {
   try {
     const maxSize = 500 * 1024 // 500KB
     const allowedFormats = ["image/jpeg", "image/jpg", "image/png"]
@@ -51,6 +73,14 @@ export const uploadServiceImages = async (images) => {
       if (!allowedFormats.includes(image.mimetype)) {
         throw new Error(`Image ${image.name} must be in JPEG, JPG, or PNG format`)
       }
+    }
+
+    if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_API_KEY || !CLOUDINARY_API_SECRET) {
+      console.warn("Cloudinary service image upload skipped: credentials missing. Saving images locally.")
+      return saveServiceImagesLocally(images, baseUrl)
+    }
+
+    for (const image of images) {
 
       const base64Image = `data:${image.mimetype};base64,${image.data.toString("base64")}`
       const uploadPromise = cloudinary.uploader.upload(base64Image, {
@@ -65,7 +95,8 @@ export const uploadServiceImages = async (images) => {
     return results.map((result) => result.secure_url)
   } catch (error) {
     console.error("Cloudinary service images upload error:", error)
-    throw new Error(error.message || "Failed to upload service images")
+    console.warn("Falling back to local service image storage.")
+    return saveServiceImagesLocally(images, baseUrl)
   }
 }
 

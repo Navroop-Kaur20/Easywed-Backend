@@ -28,7 +28,7 @@ router.get("/check-auth", verifyToken, (req, res) => {
         }
         res.status(200).json({
           message: "Authenticated",
-          user: { ...userData.toObject(), role: req.user.role },
+          user: userData.toObject(),
         })
       })
       .catch((err) => {

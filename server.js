@@ -14,6 +14,7 @@ import vendorRoutes from "./routes/vendor.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import vendorDashboardRoutes from "./routes/vendorDashboard.js";
 import publicRoutes from "./routes/public.js";
+import adminApprovalRoutes from "./routes/adminApproval.js";
 import cron from "node-cron";
 import Booking from "./models/Booking.js";
 import path from "path";
@@ -58,6 +59,7 @@ async function startServer() {
     app.use("/vendor", vendorRoutes);
     app.use("/dashboard", dashboardRoutes);
     app.use("/vendor/dashboard", vendorDashboardRoutes);
+    app.use("/admin", adminApprovalRoutes);
     app.use("/api/public", publicRoutes);
     app.use("/uploads", express.static(uploadsDir));
 

@@ -167,7 +167,7 @@ export const createService = async (req, res) => {
     const vendorId = req.user.id;
     const serviceData = req.normalizedService;
 
-    const newService = new Service({ ...serviceData, vendor_id: vendorId });
+    const newService = new Service({ ...serviceData, vendor_id: vendorId, status: "pending" });
     await newService.save();
     res.status(201).json({ message: "Service created successfully", service: newService });
   } catch (error) {
@@ -530,7 +530,7 @@ export const getVendorDashboardStats = async (req, res) => {
     const vendorId = req.user.id;
 
     const totalServices = await Service.countDocuments({ vendor_id: vendorId });
-    const publishedServices = await Service.countDocuments({ vendor_id: vendorId, status: "published" });
+    const publishedServices = await Service.countDocuments({ vendor_id: vendorId, status: "approved" });
     const pendingServices = await Service.countDocuments({ vendor_id: vendorId, status: "pending" });
 
     const totalCards = await CardTemplate.countDocuments({ vendor_id: vendorId });

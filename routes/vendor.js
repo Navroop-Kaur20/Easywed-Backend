@@ -5,10 +5,6 @@ import {
   verifyOtp,
   resetPassword,
   checkResetToken,
-  createService,
-  updateService,
-  deleteService,
-  getVendorService,
   createCardTemplate,
   updateCardTemplate,
   deleteCardTemplate,
@@ -20,8 +16,15 @@ import {
   checkAvailability,
   getVendorDashboardStats,
 } from "../controllers/vendorController.js";
+import {
+  createService,
+  updateService,
+  deleteService,
+  getVendorServiceById,
+} from "../controllers/vendorServiceController.js";
 import { verifyToken, verifyResetToken, vendorCheck } from "../middleware/auth.js";
-import { uploadServicePhotos, uploadCardImage, handleMulterError, normalizeServiceData, normalizeCardData } from "../middleware/vendorNormalizer.js";
+import { uploadCardImage, handleMulterError, normalizeCardData } from "../middleware/vendorNormalizer.js";
+import { normalizeServiceRequest } from "../middleware/serviceNormalizer.js";
 import User from "../models/User.js";
 
 const router = express.Router();
@@ -32,10 +35,10 @@ router.post("/verify-otp", verifyOtp);
 router.patch("/reset-password", verifyResetToken, resetPassword);
 router.get("/check-reset-token", verifyResetToken, checkResetToken);
 
-router.post("/services", verifyToken, vendorCheck, uploadServicePhotos, handleMulterError, normalizeServiceData, createService);
-router.put("/services/:serviceId", verifyToken, vendorCheck, uploadServicePhotos, handleMulterError, normalizeServiceData, updateService);
+router.post("/services", verifyToken, vendorCheck, normalizeServiceRequest, createService);
+router.put("/services/:serviceId", verifyToken, vendorCheck, normalizeServiceRequest, updateService);
 router.delete("/services/:serviceId", verifyToken, vendorCheck, deleteService);
-router.get("/services/:serviceId", verifyToken, vendorCheck, getVendorService);
+router.get("/services/:serviceId", verifyToken, vendorCheck, getVendorServiceById);
 
 router.post("/cards", verifyToken, vendorCheck, uploadCardImage, handleMulterError, normalizeCardData, createCardTemplate);
 router.put("/cards/:cardId", verifyToken, vendorCheck, uploadCardImage, handleMulterError, normalizeCardData, updateCardTemplate);
@@ -62,7 +65,7 @@ router.get("/check-auth", verifyToken, vendorCheck, (req, res) => {
         if (!vendorData) {
           return res.status(404).json({ message: "Vendor not found", authenticated: false });
         }
-        res.status(200).json({ message: "Authenticated", user: { ...vendorData.toObject(), role: req.user.role } });
+        res.status(200).json({ message: "Authenticated", user: vendorData.toObject() });
       })
       .catch((err) => {
         console.error("Vendor fetch error:", err);

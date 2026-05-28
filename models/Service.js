@@ -20,7 +20,7 @@ const serviceSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ["pending", "published", "rejected"],
+    enum: ["pending", "approved", "rejected"],
     default: "pending",
   },
   name: { type: String, required: [true, "Service name is required"] },

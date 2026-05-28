@@ -13,7 +13,7 @@ import { generateWhatsAppLink } from "../utils/whatsapp.js"; // Import utility
 export const getAdminDashboardStats = async (req, res) => {
   try {
     const totalServices = await Service.countDocuments();
-    const publishedServices = await Service.countDocuments({ status: "published" });
+    const approvedServices = await Service.countDocuments({ status: "approved" });
     const pendingServices = await Service.countDocuments({ status: "pending" });
 
     const totalCards = await CardTemplate.countDocuments();
@@ -33,7 +33,8 @@ export const getAdminDashboardStats = async (req, res) => {
 
     res.status(200).json({
       totalServices,
-      publishedServices,
+      approvedServices,
+      publishedServices: approvedServices,
       pendingServices,
       totalCards,
       publishedCards,
@@ -58,10 +59,13 @@ export const getAdminServices = async (req, res) => {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 5;
     const skip = (page - 1) * limit;
+    const allowedStatuses = ["pending", "approved", "rejected"];
+    const statusFilter = allowedStatuses.includes(req.query.status) ? req.query.status : null;
+    const query = statusFilter ? { status: statusFilter } : {};
 
-    const totalServices = await Service.countDocuments();
-    const services = await Service.find()
-      .populate("vendor_id", "username full_name vendorDetails.brand_name")
+    const totalServices = await Service.countDocuments(query);
+    const services = await Service.find(query)
+      .populate("vendor_id", "username full_name phone vendorDetails vendorRequest")
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit);
@@ -69,11 +73,30 @@ export const getAdminServices = async (req, res) => {
     const formattedServices = services.map((service) => ({
       service_id: service._id,
       name: service.name,
-      vendor_id: service.vendor_id._id,
-      vendor_name: service.vendor_id.vendorDetails?.brand_name || service.vendor_id.full_name,
+      business_name:
+        service.vendor_id?.vendorDetails?.brand_name ||
+        service.vendor_id?.vendorRequest?.brand_name ||
+        service.name,
+      vendor_id: service.vendor_id?._id,
+      vendor_name:
+        service.vendor_id?.vendorDetails?.brand_name ||
+        service.vendor_id?.vendorRequest?.brand_name ||
+        service.vendor_id?.full_name ||
+        service.vendor_id?.username ||
+        "Unknown Vendor",
+      phone: service.vendor_id?.phone || "",
+      email: service.vendor_id?.vendorDetails?.email || service.vendor_id?.vendorRequest?.email || "",
+      address:
+        service.address ||
+        service.vendor_id?.vendorDetails?.office_address ||
+        service.vendor_id?.vendorRequest?.office_address ||
+        "",
       price_range: service.price_range,
+      price: service.pricing_packages?.[0]?.price || 0,
       status: service.status,
       category: service.category,
+      description: service.description,
+      photos: service.photos || [],
       created_at: service.createdAt,
     }));
 
@@ -285,15 +308,15 @@ export const approveService = async (req, res) => {
     const service = await Service.findById(serviceId);
     if (!service) return res.status(404).json({ message: "Service not found" });
 
-    service.status = "published";
+    service.status = "approved";
     await service.save();
 
     const vendor = await User.findById(service.vendor_id);
     if (vendor) {
-      await sendOTP(vendor.phone, `Your service "${service.name}" has been approved and is now published.`);
+      await sendOTP(vendor.phone, `Your service "${service.name}" has been approved and is now visible to users.`);
     }
 
-    res.status(200).json({ message: "Service approved successfully" });
+    res.status(200).json({ success: true, message: "Service approved successfully", service });
   } catch (error) {
     console.error("Approve service error:", error);
     res.status(500).json({ message: "Server error" });
@@ -308,10 +331,10 @@ export const rejectService = async (req, res) => {
     const service = await Service.findById(serviceId);
     if (!service) return res.status(404).json({ message: "Service not found" });
 
-    const vendorId = service.vendor_id;
-    await Service.findByIdAndDelete(serviceId);
+    service.status = "rejected";
+    await service.save();
 
-    const vendor = await User.findById(vendorId);
+    const vendor = await User.findById(service.vendor_id);
     if (vendor) {
       await sendOTP(
         vendor.phone,
@@ -319,7 +342,7 @@ export const rejectService = async (req, res) => {
       );
     }
 
-    res.status(200).json({ message: "Service rejected successfully" });
+    res.status(200).json({ success: true, message: "Service rejected successfully", service });
   } catch (error) {
     console.error("Reject service error:", error);
     res.status(500).json({ message: "Server error" });
@@ -832,8 +855,8 @@ export const getServiceById = async (req, res) => {
       service_id: service._id,
       name: service.name,
       category: service.category,
-      vendor_name: service.vendor_id.vendorDetails?.brand_name || service.vendor_id.full_name,
-      vendor_id: service.vendor_id._id,
+      vendor_name: service.vendor_id?.vendorDetails?.brand_name || service.vendor_id?.full_name || "Unknown Vendor",
+      vendor_id: service.vendor_id?._id,
       price_range: service.price_range,
       description: service.description,
       additional_info: service.additional_info || "",
@@ -937,8 +960,8 @@ export const revertServiceToPending = async (req, res) => {
     const service = await Service.findById(serviceId);
     if (!service) return res.status(404).json({ message: "Service not found" });
 
-    if (service.status !== "published") {
-      return res.status(400).json({ message: "Only published services can be reverted to pending" });
+    if (service.status !== "approved") {
+      return res.status(400).json({ message: "Only approved services can be reverted to pending" });
     }
 
     service.status = "pending";
@@ -1174,6 +1197,9 @@ export const createBooking = async (req, res) => {
     if (quantity < 1) {
       return res.status(400).json({ message: "Quantity must be at least 1" });
     }
+    if (!date_time) {
+      return res.status(400).json({ message: "Booking date is required" });
+    }
     if (date_time && isNaN(new Date(date_time).getTime())) {
       return res.status(400).json({ message: "Invalid date_time format" });
     }
@@ -1181,6 +1207,7 @@ export const createBooking = async (req, res) => {
       return res.status(400).json({ message: "Invalid end_date format" });
     }
 
+    const requestError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
     let vendor_id, price, booking;
     const session = await mongoose.startSession();
     session.startTransaction();
@@ -1188,18 +1215,18 @@ export const createBooking = async (req, res) => {
     try {
       if (service_id) {
         const service = await Service.findById(service_id).populate("vendor_id").session(session);
-        if (!service) return res.status(404).json({ message: "Service not found" });
-        if (service.status !== "published") return res.status(403).json({ message: "Service is not published" });
-        if (!package_id) return res.status(400).json({ message: "Package ID is required for services" });
+        if (!service) throw requestError(404, "Service not found");
+        if (service.status !== "approved") throw requestError(403, "Service is not approved");
+        if (!package_id) throw requestError(400, "Package ID is required for services");
 
         const selectedPackage = service.pricing_packages.find(
           (pkg) => pkg._id.toString() === package_id.toString()
         );
-        if (!selectedPackage) return res.status(400).json({ message: "Invalid package ID" });
+        if (!selectedPackage) throw requestError(400, "Invalid package ID");
 
         vendor_id = service.vendor_id._id;
         if (vendor_id.toString() === userId.toString()) {
-          return res.status(403).json({ message: "You cannot book your own service" });
+          throw requestError(403, "You cannot book your own service");
         }
 
         // Check for existing booking for the same service and time
@@ -1210,7 +1237,7 @@ export const createBooking = async (req, res) => {
           status: { $in: ["pending", "confirmed"] },
         });
         if (existingBooking) {
-          return res.status(400).json({ message: "You have already booked this service for the specified time" });
+          throw requestError(400, "You have already booked this service for the specified time");
         }
 
         price = selectedPackage.price * (service.category === "Wedding Venues" ? quantity : 1);
@@ -1233,20 +1260,18 @@ export const createBooking = async (req, res) => {
         });
       } else if (card_template_id) {
         const card = await CardTemplate.findById(card_template_id).populate("vendor_id").session(session);
-        if (!card) return res.status(404).json({ message: "Card template not found" });
-        if (card.status !== "published") return res.status(403).json({ message: "Card template is not published" });
+        if (!card) throw requestError(404, "Card template not found");
+        if (card.status !== "published") throw requestError(403, "Card template is not published");
         if (card.quantity_available === 0) {
-          return res.status(400).json({ message: "No cards available for booking" });
+          throw requestError(400, "No cards available for booking");
         }
         if (quantity > card.quantity_available) {
-          return res.status(400).json({
-            message: `Requested quantity ${quantity} exceeds available ${card.quantity_available}`,
-          });
+          throw requestError(400, `Requested quantity ${quantity} exceeds available ${card.quantity_available}`);
         }
 
         vendor_id = card.vendor_id._id;
         if (vendor_id.toString() === userId.toString()) {
-          return res.status(403).json({ message: "You cannot book your own card template" });
+          throw requestError(403, "You cannot book your own card template");
         }
 
         price = card.price_per_card * quantity;
@@ -1296,7 +1321,51 @@ export const createBooking = async (req, res) => {
     }
   } catch (error) {
     console.error("Create booking error:", error);
-    res.status(500).json({ message: error.message || "Failed to create booking" });
+    res.status(error.statusCode || 500).json({ message: error.message || "Failed to create booking" });
+  }
+};
+
+export const getPendingAdminServices = async (req, res) => {
+  try {
+    const services = await Service.find({ status: "pending" })
+      .populate("vendor_id", "username full_name phone vendorDetails vendorRequest")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const formattedServices = services.map((service) => ({
+      service_id: service._id,
+      name: service.name,
+      business_name:
+        service.vendor_id?.vendorDetails?.brand_name ||
+        service.vendor_id?.vendorRequest?.brand_name ||
+        service.name,
+      vendor_id: service.vendor_id?._id,
+      vendor_name:
+        service.vendor_id?.vendorDetails?.brand_name ||
+        service.vendor_id?.vendorRequest?.brand_name ||
+        service.vendor_id?.full_name ||
+        service.vendor_id?.username ||
+        "Unknown Vendor",
+      phone: service.vendor_id?.phone || "",
+      email: service.vendor_id?.vendorDetails?.email || service.vendor_id?.vendorRequest?.email || "",
+      address:
+        service.address ||
+        service.vendor_id?.vendorDetails?.office_address ||
+        service.vendor_id?.vendorRequest?.office_address ||
+        "",
+      category: service.category,
+      price_range: service.price_range,
+      price: service.pricing_packages?.[0]?.price || 0,
+      description: service.description,
+      photos: service.photos || [],
+      status: service.status,
+      created_at: service.createdAt,
+    }));
+
+    res.status(200).json({ success: true, data: formattedServices });
+  } catch (error) {
+    console.error("Pending admin services error:", error);
+    res.status(500).json({ success: false, message: "Failed to fetch pending services" });
   }
 };
 
@@ -1330,8 +1399,8 @@ export const convertEstimationToBookings = async (req, res) => {
           console.warn(`Service ${service.serviceId} not found, skipping`);
           continue;
         }
-        if (serviceData.status !== "published") {
-          throw new Error(`Service ${service.serviceId} is not published`);
+        if (serviceData.status !== "approved") {
+          throw new Error(`Service ${service.serviceId} is not approved`);
         }
         if (serviceData.vendor_id.toString() === userId.toString()) {
           throw new Error(`You cannot book your own service ${service.serviceId}`);

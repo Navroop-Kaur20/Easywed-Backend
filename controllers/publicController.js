@@ -31,11 +31,12 @@ const formatService = (service) => ({
   type: "service",
   title: service.name,
   image: service.photos?.[0] || "",
+  description: service.description || "",
   rating: service.avg_rating || 0,
   reviewCount: service.review_count || 0,
   city: service.city,
   discount: service.discount ? `${service.discount}% Off` : null,
-  price: service.pricing_packages?.[0]?.price || 0,
+  price: service.pricing_packages?.[0]?.price || Number(service.price_range?.split("-")?.[0]) || 0,
   category: service.category,
   refundPolicy: service.details?.cancellation_policy || "Not specified",
 });
@@ -45,6 +46,7 @@ const formatCard = (card) => ({
   type: "card",
   title: card.description?.substring(0, 20) || `${card.type} Card`,
   image: card.front_image || card.gallery?.[0] || "",
+  description: card.description || "",
   price: card.price_per_card || 0,
   rating: card.avg_rating || 0,
   reviewCount: card.review_count || 0,
@@ -52,6 +54,19 @@ const formatCard = (card) => ({
   category: "Wedding Cards",
   refundPolicy: "Not specified",
 });
+
+const addCityFilter = (query, city) => {
+  if (!city) return;
+  const cities = city
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (cities.length === 1) {
+    query.city = cities[0];
+  } else if (cities.length > 1) {
+    query.city = { $in: cities };
+  }
+};
 
 export const getSlidersByCategory = async (req, res) => {
   try {
@@ -65,23 +80,28 @@ export const getSlidersByCategory = async (req, res) => {
     let services = [];
     let cards = [];
 
-    const baseQuery = { status: "published" };
-    if (city) baseQuery.city = city;
+    const serviceBaseQuery = { status: "approved" };
+    const cardBaseQuery = { status: "published" };
+    addCityFilter(serviceBaseQuery, city);
+    addCityFilter(cardBaseQuery, city);
 
     if (category === "Recommendations") {
       const recommendations = await Recommendation.find()
         .populate("service_id")
         .limit(10);
       services = recommendations.map((rec) => rec.service_id).filter(Boolean);
-      if (city) services = services.filter((s) => s.city === city);
+      if (city) {
+        const cities = city.split(",").map((item) => item.trim());
+        services = services.filter((s) => cities.includes(s.city));
+      }
     } else if (category === "Discounts") {
-      services = await Service.find({ ...baseQuery, discount: { $gt: 0 } })
+      services = await Service.find({ ...serviceBaseQuery, discount: { $gt: 0 } })
         .limit(10);
     } else if (category === "Wedding Cards") {
-      cards = await CardTemplate.find(baseQuery)
+      cards = await CardTemplate.find(cardBaseQuery)
         .limit(10);
     } else {
-      services = await Service.find({ ...baseQuery, category, discount: { $in: [0, null] } })
+      services = await Service.find({ ...serviceBaseQuery, category, discount: { $in: [0, null] } })
         .limit(10);
     }
 
@@ -99,8 +119,8 @@ export const getDiscountedServices = async (req, res) => {
     const { page = 1, limit = 10, city, budgetMin, budgetMax } = req.query;
     const skip = (page - 1) * parseInt(limit);
 
-    const query = { discount: { $gt: 0 }, status: "published" };
-    if (city) query.city = city;
+    const query = { discount: { $gt: 0 }, status: "approved" };
+    addCityFilter(query, city);
     if (budgetMin || budgetMax) {
       query["pricing_packages.price"] = {};
       if (budgetMin) query["pricing_packages.price"].$gte = Number(budgetMin);
@@ -138,17 +158,17 @@ export const searchServices = async (req, res) => {
     const searchRegex = new RegExp(query, "i");
 
     const serviceQuery = {
-      status: "published",
+      status: "approved",
       $or: [{ name: searchRegex }, { description: searchRegex }],
     };
-    if (city) serviceQuery.city = city;
+    addCityFilter(serviceQuery, city);
     if (category) serviceQuery.category = category;
 
     const cardQuery = {
       status: "published",
       $or: [{ description: searchRegex }],
     };
-    if (city) cardQuery.city = city;
+    addCityFilter(cardQuery, city);
 
     const [services, cards, totalServices, totalCards] = await Promise.all([
       Service.find(serviceQuery).skip(skip).limit(parseInt(limit)),
@@ -192,13 +212,13 @@ export const getServicesByCategory = async (req, res) => {
     const skip = (page - 1) * parseInt(limit);
     const isCardCategory = category === "Wedding Cards";
 
-    const serviceQuery = { status: "published" };
+    const serviceQuery = { status: "approved" };
     const cardQuery = { status: "published" };
 
-    if (!isCardCategory) serviceQuery.category = category;
+    if (!isCardCategory && category !== "all") serviceQuery.category = category;
     if (city) {
-      serviceQuery.city = city;
-      cardQuery.city = city;
+      addCityFilter(serviceQuery, city);
+      addCityFilter(cardQuery, city);
     }
     if (budgetMin || budgetMax) {
       serviceQuery["pricing_packages.price"] = {};
@@ -256,7 +276,7 @@ export const getDiscountedServicesByCategory = async (req, res) => {
     }
 
     const skip = (page - 1) * parseInt(limit);
-    const query = { category, discount: { $gt: 0 }, status: "published" };
+    const query = { category, discount: { $gt: 0 }, status: "approved" };
 
     const [total, services] = await Promise.all([
       Service.countDocuments(query),
@@ -295,8 +315,8 @@ export const getServiceDetails = async (req, res) => {
       return res.status(404).json({ message: "Service not found" });
     }
 
-    if (service.status !== "published") {
-      return res.status(403).json({ message: "Service is not published" });
+    if (service.status !== "approved") {
+      return res.status(403).json({ message: "Service is not approved" });
     }
 
     const reviews = await Review.find({ service_id: id, isActive: true })
@@ -363,8 +383,8 @@ export const checkServiceAvailability = async (req, res) => {
       return res.status(404).json({ message: "Service not found" });
     }
 
-    if (service.status !== "published") {
-      return res.status(403).json({ message: "Service is not published" });
+    if (service.status !== "approved") {
+      return res.status(403).json({ message: "Service is not approved" });
     }
 
     const isRental = ["Car Rental", "Bridal Wear"].includes(service.category);
@@ -409,9 +429,9 @@ export const checkServiceAvailability = async (req, res) => {
 export const getServiceFilters = async (req, res) => {
   try {
     const [categories, cities, refundPolicies] = await Promise.all([
-      Service.distinct("category", { status: "published" }),
-      Service.distinct("city", { status: "published" }),
-      Service.distinct("details.cancellation_policy", { status: "published" }),
+      Service.distinct("category", { status: "approved" }),
+      Service.distinct("city", { status: "approved" }),
+      Service.distinct("details.cancellation_policy", { status: "approved" }),
     ]);
 
     return res.status(200).json(
@@ -445,7 +465,7 @@ export const getTrendingSearches = async (req, res) => {
 
 export const getLocations = async (req, res) => {
   try {
-    const cities = await Service.distinct("city", { status: "published" });
+    const cities = await Service.distinct("city", { status: "approved" });
     return res.status(200).json(
       formatResponse(cities.filter((loc) => loc && loc.trim() !== ""))
     );

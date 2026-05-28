@@ -25,7 +25,9 @@ export const generateResetToken = (otpId, expiresIn = "10m") => {
 }
 
 export const verifyToken = async (req, res, next) => {
-  const token = req.cookies.token
+  const authHeader = req.headers.authorization || ""
+  const bearerToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null
+  const token = req.cookies.token || bearerToken
   if (!token) return res.status(401).json({ message: "No token provided" })
 
   try {
@@ -48,7 +50,7 @@ export const verifyToken = async (req, res, next) => {
       if (!entity) return res.status(404).json({ message: "User not found" })
     }
 
-    req.user = { id: decoded.id, role: decoded.role }
+    req.user = { id: decoded.id, role: entity.role }
     next()
   } catch (error) {
     res.status(401).json({ message: "Invalid or expired token" })
