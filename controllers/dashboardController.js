@@ -1209,12 +1209,10 @@ export const createBooking = async (req, res) => {
 
     const requestError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
     let vendor_id, price, booking;
-    const session = await mongoose.startSession();
-    session.startTransaction();
 
     try {
       if (service_id) {
-        const service = await Service.findById(service_id).populate("vendor_id").session(session);
+        const service = await Service.findById(service_id).populate("vendor_id");
         if (!service) throw requestError(404, "Service not found");
         if (service.status !== "approved") throw requestError(403, "Service is not approved");
         if (!package_id) throw requestError(400, "Package ID is required for services");
@@ -1259,7 +1257,7 @@ export const createBooking = async (req, res) => {
           quantity: service.category === "Wedding Venues" ? quantity : 1,
         });
       } else if (card_template_id) {
-        const card = await CardTemplate.findById(card_template_id).populate("vendor_id").session(session);
+        const card = await CardTemplate.findById(card_template_id).populate("vendor_id");
         if (!card) throw requestError(404, "Card template not found");
         if (card.status !== "published") throw requestError(403, "Card template is not published");
         if (card.quantity_available === 0) {
@@ -1280,7 +1278,7 @@ export const createBooking = async (req, res) => {
         }
 
         card.quantity_available -= quantity;
-        await card.save({ session });
+        await card.save();
 
         booking = new Booking({
           user_id: userId,
@@ -1293,13 +1291,16 @@ export const createBooking = async (req, res) => {
         });
       }
 
-      await booking.save({ session });
-      await session.commitTransaction();
+      await booking.save();
 
       const vendor = await User.findById(vendor_id);
       const user = await User.findById(userId);
       if (vendor) {
-        await sendOTP(vendor.phone, `A new booking has been requested by ${user.full_name}.`);
+        try {
+          await sendOTP(vendor.phone, `A new booking has been requested by ${user.full_name}.`);
+        } catch (smsError) {
+          console.error("Booking notification failed:", smsError);
+        }
       }
 
       res.status(201).json({
@@ -1314,10 +1315,7 @@ export const createBooking = async (req, res) => {
         },
       });
     } catch (error) {
-      await session.abortTransaction();
       throw error;
-    } finally {
-      session.endSession();
     }
   } catch (error) {
     console.error("Create booking error:", error);

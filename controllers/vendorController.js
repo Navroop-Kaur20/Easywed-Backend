@@ -8,7 +8,6 @@ import { generateToken, generateResetToken } from "../middleware/auth.js";
 import { NODE_ENV } from "../config/env.js";
 import bcrypt from "bcrypt";
 import { generateWhatsAppLink } from "../utils/whatsapp.js";
-import mongoose from "mongoose"; // Added missing import
 
 
 export const login = async (req, res) => {
@@ -318,109 +317,90 @@ export const updateBookingStatus = async (req, res) => {
       return res.status(400).json({ message: "Invalid status" });
     }
 
-    const session = await mongoose.startSession();
-    session.startTransaction();
-
-    try {
-      const booking = await Booking.findOne({ _id: bookingId, vendor_id: vendorId }).session(session);
-      if (!booking) {
-        await session.abortTransaction();
-        session.endSession();
-        return res.status(404).json({ message: "Booking not found or you are not authorized" });
-      }
-
-      const validTransitions = {
-        pending: ["confirmed", "canceled"],
-        confirmed: ["completed", "canceled"],
-        completed: [],
-        canceled: [],
-      };
-      if (!validTransitions[booking.status].includes(status)) {
-        await session.abortTransaction();
-        session.endSession();
-        return res.status(400).json({
-          message: `Invalid status transition from ${booking.status} to ${status}`,
-        });
-      }
-
-      // Restore resources if canceling
-      if (status === "canceled") {
-        if (booking.service_id) {
-          const service = await Service.findById(booking.service_id).session(session);
-          if (service) {
-            if (service.booking_type === "quantity-based") {
-              service.quantity_available += booking.quantity || 1;
-              await service.save({ session });
-            } else if (service.booking_type === "event-based" && booking.date_time) {
-              const slot = service.availability_slots.find(
-                (s) =>
-                  new Date(s.date).toISOString().split("T")[0] ===
-                  new Date(booking.date_time).toISOString().split("T")[0]
-              );
-              if (slot) {
-                slot.is_booked = false;
-                slot.reserved_by = null;
-                slot.reservation_expiry = null;
-                await service.save({ session });
-              }
-            }
-          }
-        } else if (booking.card_template_id) {
-          const card = await CardTemplate.findById(booking.card_template_id).session(session);
-          if (card) {
-            card.quantity_available += booking.quantity || 1;
-            await card.save({ session });
-          }
-        }
-      }
-
-      booking.status = status;
-      if (status === "completed" && !booking.completed_at) {
-        booking.completed_at = new Date();
-        booking.reviewAllowed = true;
-      }
-      if (status === "confirmed" && !booking.event_date) {
-        booking.event_date = booking.date_time;
-      }
-      await booking.save({ session });
-
-      // Notify user
-      const user = await User.findById(booking.user_id);
-      if (user) {
-        let itemName = "a service";
-        if (booking.service_id) {
-          const service = await Service.findById(booking.service_id);
-          itemName = service?.name || "a service";
-        } else if (booking.card_template_id) {
-          const card = await CardTemplate.findById(booking.card_template_id);
-          itemName = card?.name || `${card?.type} Card`;
-        }
-        const message = `Your booking for ${itemName} has been updated to ${status}.`;
-        await sendOTP(user.phone, message);
-        if (status === "confirmed") {
-          const whatsappLink = generateWhatsAppLink(
-            user.phone,
-            `Hello! Your booking for ${itemName} has been confirmed. Thank you for choosing our services.`
-          );
-          // Note: WhatsApp link can be used by frontend
-        }
-      }
-
-      await session.commitTransaction();
-      session.endSession();
-
-      res.status(200).json({
-        message: "Booking status updated successfully",
-        booking: {
-          booking_id: booking._id,
-          status: booking.status,
-        },
-      });
-    } catch (error) {
-      await session.abortTransaction();
-      session.endSession();
-      throw error;
+    const booking = await Booking.findOne({ _id: bookingId, vendor_id: vendorId });
+    if (!booking) {
+      return res.status(404).json({ message: "Booking not found or you are not authorized" });
     }
+
+    const validTransitions = {
+      pending: ["confirmed", "canceled"],
+      confirmed: ["completed", "canceled"],
+      completed: [],
+      canceled: [],
+    };
+    if (!validTransitions[booking.status].includes(status)) {
+      return res.status(400).json({
+        message: `Invalid status transition from ${booking.status} to ${status}`,
+      });
+    }
+
+    if (status === "canceled") {
+      if (booking.service_id) {
+        const service = await Service.findById(booking.service_id);
+        if (service) {
+          if (service.booking_type === "quantity-based") {
+            service.quantity_available += booking.quantity || 1;
+            await service.save();
+          } else if (service.booking_type === "event-based" && booking.date_time) {
+            const slot = service.availability_slots.find(
+              (s) =>
+                new Date(s.date).toISOString().split("T")[0] ===
+                new Date(booking.date_time).toISOString().split("T")[0]
+            );
+            if (slot) {
+              slot.is_booked = false;
+              slot.reserved_by = null;
+              slot.reservation_expiry = null;
+            }
+            await service.save();
+          }
+        }
+      } else if (booking.card_template_id) {
+        const card = await CardTemplate.findById(booking.card_template_id);
+        if (card) {
+          card.quantity_available += booking.quantity || 1;
+          await card.save();
+        }
+      }
+    }
+
+    booking.status = status;
+    if (status === "completed" && !booking.completed_at) {
+      booking.completed_at = new Date();
+      booking.reviewAllowed = true;
+    }
+    if (status === "confirmed" && !booking.event_date) {
+      booking.event_date = booking.date_time;
+    }
+    await booking.save();
+
+    const user = await User.findById(booking.user_id);
+    if (user) {
+      let itemName = "a service";
+      if (booking.service_id) {
+        const service = await Service.findById(booking.service_id);
+        itemName = service?.name || "a service";
+      } else if (booking.card_template_id) {
+        const card = await CardTemplate.findById(booking.card_template_id);
+        itemName = card?.name || `${card?.type} Card`;
+      }
+      const message = `Your booking for ${itemName} has been updated to ${status}.`;
+      await sendOTP(user.phone, message);
+      if (status === "confirmed") {
+        generateWhatsAppLink(
+          user.phone,
+          `Hello! Your booking for ${itemName} has been confirmed. Thank you for choosing our services.`
+        );
+      }
+    }
+
+    res.status(200).json({
+      message: "Booking status updated successfully",
+      booking: {
+        booking_id: booking._id,
+        status: booking.status,
+      },
+    });
   } catch (error) {
     console.error("Update booking status error:", error);
     res.status(500).json({ message: "Server error" });
